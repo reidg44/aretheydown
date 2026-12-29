@@ -12,9 +12,9 @@ Run it when something breaks. If a platform you depend on has an incident, you k
 brew install reidg44/tap/aretheydown
 ```
 
-Homebrew builds it from source, so it also installs Rust for the build.
+Homebrew downloads one ready-made program for macOS or Linux, on ARM (such as Apple silicon) or Intel. There is nothing to build.
 
-Without Homebrew, build it with Cargo (Rust 1.88 or newer):
+Without Homebrew, unpack the archive for your computer from the [latest release](https://github.com/reidg44/aretheydown/releases/latest) and put `aretheydown` on your `PATH`. Or build it with Cargo (Rust 1.88 or newer):
 
 ```bash
 cargo install --git https://github.com/reidg44/aretheydown.git --locked
@@ -119,7 +119,8 @@ You can also hide built-in platforms, watch only some components of a status pag
 - [Alerts](docs/alerts.md): webhooks and what an alert looks like
 - [Probes](docs/probes.md): what they check and the defaults
 - [Config](docs/config.md): every setting and error
-- [Development](docs/development.md): building, testing, and releasing
+- [Development](docs/development.md): building and testing
+- [Releasing](docs/releasing.md): how a new version ships
 
 ## License
 

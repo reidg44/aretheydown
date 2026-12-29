@@ -35,8 +35,4 @@ CI (`.github/workflows/ci.yml`) runs on every pull request and every push to `ma
 
 ## Release a new version
 
-Users install from the Homebrew tap [`reidg44/homebrew-tap`](https://github.com/reidg44/homebrew-tap). Its formula builds from this repo at a tag.
-
-1. Bump `version` in `Cargo.toml` and commit. Then tag and push: `git tag v0.3.0 && git push origin v0.3.0`.
-2. In `homebrew-tap`, set `tag:` and `revision:` in `Formula/aretheydown.rb`, then commit and push. `revision:` is the tag's commit (`git rev-parse v0.3.0`).
-3. On each Mac, run `brew update && brew upgrade aretheydown`.
+Merge the open `chore: release vX.Y.Z` pull request, then approve and merge the formula pull request it opens on [`reidg44/homebrew-tap`](https://github.com/reidg44/homebrew-tap). Don't bump `version` by hand. See [Releasing](releasing.md).

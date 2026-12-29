@@ -1,0 +1,16 @@
+# release-plz: keeps a "chore: release vX.Y.Z" PR open on main with the
+# version bump and CHANGELOG.md. Merging that PR tags vX.Y.Z and makes a draft
+# GitHub release; .github/workflows/release.yml then builds the binaries,
+# publishes the release, and opens the Homebrew formula PR. docs/releasing.md
+# has the whole flow.
+
+[workspace]
+# Not on crates.io: the current version comes from the vX.Y.Z git tags.
+git_only = true
+# Release only when the release PR merges, not on every push to main.
+release_always = false
+# Draft first: the workflow attaches the archives, then publishes. With
+# immutable releases on, nothing about a release can change after that.
+git_release_draft = true
+# Nothing to semver-check: there's no library API and no registry.
+semver_check = false

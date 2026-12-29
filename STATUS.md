@@ -2,7 +2,13 @@
 
 ## Resume here
 
-No ticket is ready. Pick the next piece of work from the backlog (groom it first if it is stubs), or generate ideas:
+First, ship the first prebuilt release (v0.3.1):
+
+1. Merge the `chore: release v0.3.1` PR and check that the workflow builds all four archives.
+2. Reid approves the formula PR on `reidg44/homebrew-tap`. Then update that repo's README, which still says to set `tag:` and `revision:` by hand for `aretheydown`.
+3. Run `brew update && brew upgrade aretheydown` and check that it downloads instead of building.
+
+After that, no ticket is ready. Pick the next piece of work from the backlog (groom it first if it is stubs), or generate ideas:
 
 ```bash
 just check && gh issue list --state open
@@ -17,7 +23,7 @@ All eight built-in platforms (GitHub, Cloudflare, AWS, Azure, Google Cloud, Open
 - **`--serve`**: polls every 60s and serves a web page at `http://127.0.0.1:7341/` plus `/api/status`; the page and `/api/status` show each probe. It records changes to a JSON Lines history file (30 days kept, no probes) and POSTs `[alerts]` webhooks on held level changes (`levels` filter, several URLs). At start it backfills the history before its first record from the Statuspage and Google Cloud incident feeds (`backfilled: true`). `brew services start aretheydown` runs it in the background.
 - **`--at <time>`**: what every platform looked like then, from that history. Platforms from vendor history are marked `(from vendor history)`.
 
-Vendor probes: one credential-free GET of each vendor's front door per refresh, shown beside its level and never changing it (docs/probes.md has the default table). A config file can add Statuspage vendors and `[[check]]` endpoints, hide built-ins, limit AWS regions, limit Statuspage components, and change probes with `[probes]` (`config.example.toml`). Install: `brew install reidg44/tap/aretheydown` (README → Install; releasing is in docs/development.md). CI runs `just check`, an MSRV build, the prek hooks, and betterleaks.
+Vendor probes: one credential-free GET of each vendor's front door per refresh, shown beside its level and never changing it (docs/probes.md has the default table). A config file can add Statuspage vendors and `[[check]]` endpoints, hide built-ins, limit AWS regions, limit Statuspage components, and change probes with `[probes]` (`config.example.toml`). Install: `brew install reidg44/tap/aretheydown` (README → Install; a prebuilt binary once the first release from `.github/workflows/release.yml` ships, docs/releasing.md). CI runs `just check`, an MSRV build, the prek hooks, and betterleaks.
 
 Level mappings per feed: `AGENTS.md` → "Status sources".
 

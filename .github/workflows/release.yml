@@ -1,0 +1,227 @@
+# The release pipeline. docs/releasing.md has the flow and the security model.
+#
+# 1. Every push to main: `release-pr` opens or updates the "chore: release
+#    vX.Y.Z" PR (version bump in Cargo.toml + Cargo.lock, CHANGELOG.md).
+# 2. Merging that PR:
+#    `release`   tags vX.Y.Z and makes a *draft* GitHub release,
+#    `binaries`  builds one archive per target, with a provenance attestation,
+#    `publish`   attaches the archives + SHA256SUMS and publishes the release
+#                (immutable from then on),
+#    `homebrew`  opens a PR on reidg44/homebrew-tap with the new formula,
+#                which Reid approves before any user gets it.
+#
+# Credentials: only `release-pr` and `homebrew` get one beyond GITHUB_TOKEN,
+# from the "disk-cleanup release" GitHub App, which this repo shares. Its key
+# is a secret of the `release` environment, which only main can use. Each job
+# makes its own token that lasts at most 1 hour and reaches one repo with the
+# permissions listed. No third-party action runs in a job that holds an app
+# token.
+name: Release
+
+# No workflow-level concurrency: a newer push would cancel a pending run, and
+# that run could be the one that releases (release-plz docs).
+on: # zizmor: ignore[concurrency-limits]
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  # release-plz binary, installed by taiki-e/install-action, which checks it
+  # against the SHA-256 in its pinned manifest.
+  RELEASE_PLZ: release-plz@0.5.0
+
+jobs:
+  release-pr:
+    name: Release PR
+    runs-on: ubuntu-latest
+    environment: release
+    concurrency:
+      group: release-plz-${{ github.ref }}
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
+        with:
+          toolchain: stable
+      - uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c # v2.91.3
+        with:
+          tool: ${{ env.RELEASE_PLZ }}
+      # Last, so nothing installed above runs while the token exists.
+      - id: token
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
+        with:
+          client-id: ${{ vars.RELEASE_APP_CLIENT_ID }}
+          private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
+          repositories: aretheydown
+          permission-contents: write
+          permission-pull-requests: write
+      # Opened with the app's token, not GITHUB_TOKEN, so CI runs on the PR
+      # and its author (the app) isn't the reviewer (Reid).
+      - name: Open or update the release PR
+        env:
+          GIT_TOKEN: ${{ steps.token.outputs.token }}
+        run: |
+          release-plz release-pr \
+            --git-token "$GIT_TOKEN" \
+            --repo-url "https://github.com/$GITHUB_REPOSITORY" \
+            --forge github
+
+  # Does nothing unless this push is the merge of a release PR
+  # (release-plz.toml: release_always = false).
+  release:
+    name: Tag and draft release
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write # create the tag and the draft release
+      pull-requests: read # find the release PR this push merged
+    outputs:
+      tag: ${{ steps.out.outputs.tag }}
+      version: ${{ steps.out.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
+        with:
+          toolchain: stable
+      - uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c # v2.91.3
+        with:
+          tool: ${{ env.RELEASE_PLZ }}
+      - id: out
+        env:
+          GIT_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          out=$(release-plz release --git-token "$GIT_TOKEN" --forge github -o json)
+          echo "$out"
+          version=$(jq -r '.releases[0].version // empty' <<<"$out")
+          [ -n "$version" ] || { echo "Not a release PR merge: nothing to release."; exit 0; }
+          # Everything after this reads these values, so refuse anything that
+          # isn't a plain X.Y.Z.
+          if ! [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::unexpected version '$version'"
+            exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "tag=v$version" >> "$GITHUB_OUTPUT"
+
+  binaries:
+    name: Build ${{ matrix.target }}
+    needs: release
+    if: needs.release.outputs.version != ''
+    permissions:
+      contents: read
+      id-token: write # sign the provenance attestation (Sigstore)
+      attestations: write # store the attestation on this repo
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          - { target: aarch64-apple-darwin, os: macos-latest }
+          - { target: x86_64-apple-darwin, os: macos-latest }
+          - { target: aarch64-unknown-linux-musl, os: ubuntu-24.04-arm }
+          - { target: x86_64-unknown-linux-musl, os: ubuntu-latest }
+    runs-on: ${{ matrix.os }}
+    env:
+      TAG: ${{ needs.release.outputs.tag }}
+      TARGET: ${{ matrix.target }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.release.outputs.tag }}
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
+        with:
+          toolchain: stable
+          targets: ${{ matrix.target }}
+      # Linux binaries are static (musl), so they run on any distro whatever
+      # its glibc. The TLS library (aws-lc) is C code and needs musl's compiler.
+      - name: Install the musl compiler
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y musl-tools
+      # No build cache here on purpose: a release builds from a clean slate.
+      - name: Build
+        run: cargo build --release --locked --target "$TARGET"
+      - name: Package
+        run: |
+          name="aretheydown-$TAG-$TARGET"
+          mkdir "$name"
+          cp "target/$TARGET/release/aretheydown" LICENSE README.md "$name/"
+          # One top folder: Homebrew steps into it, so the formula's
+          # `bin.install "aretheydown"` finds the binary.
+          tar -czf "$name.tar.gz" "$name"
+          echo "ARCHIVE=$name.tar.gz" >> "$GITHUB_ENV"
+      # Signed record that this workflow built this archive from this commit.
+      # Check with: gh attestation verify <archive> -R reidg44/aretheydown
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: ${{ env.ARCHIVE }}
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ matrix.target }}
+          path: ${{ env.ARCHIVE }}
+          if-no-files-found: error
+
+  publish:
+    name: Publish the release
+    needs: [release, binaries]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write # upload release files and publish the release
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      GH_REPO: ${{ github.repository }}
+      TAG: ${{ needs.release.outputs.tag }}
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Attach the archives and SHA256SUMS
+        run: |
+          cd dist
+          sha256sum -- *.tar.gz > SHA256SUMS
+          cat SHA256SUMS
+          gh release upload "$TAG" -- *.tar.gz SHA256SUMS
+      # With immutable releases on, the tag and files can't change after this.
+      - name: Publish
+        run: gh release edit "$TAG" --draft=false --latest
+
+  homebrew:
+    name: Open the Homebrew formula PR
+    needs: [release, publish]
+    runs-on: ubuntu-latest
+    environment: release
+    env:
+      TAG: ${{ needs.release.outputs.tag }}
+      VERSION: ${{ needs.release.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Render the formula
+        run: packaging/homebrew/render-formula.sh "$VERSION" dist > aretheydown.rb
+      - id: token
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
+        with:
+          client-id: ${{ vars.RELEASE_APP_CLIENT_ID }}
+          private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
+          repositories: homebrew-tap
+          permission-contents: write
+          permission-pull-requests: write
+      # Through the API, so GitHub signs the commit (the tap requires signed
+      # commits). A PR, not a push: the tap's ruleset needs Reid's approval.
+      - name: Open the PR on reidg44/homebrew-tap
+        env:
+          GH_TOKEN: ${{ steps.token.outputs.token }}
+        run: packaging/homebrew/open-tap-pr.sh "$TAG" aretheydown.rb
