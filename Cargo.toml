@@ -1,6 +1,6 @@
 [package]
 name = "aretheydown"
-version = "0.3.1"
+version = "0.3.2"
 edition = "2024"
 rust-version = "1.88"
 description = "TUI that shows the current status of GitHub, AWS, Azure, and other platforms"
